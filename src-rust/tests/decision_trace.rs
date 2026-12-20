@@ -452,7 +452,7 @@ async fn decision_two_is_asked_before_every_click_and_failures_never_weaken_revi
     let reply = run(
         runtime(Mode::Drive, true),
         "c9",
-        "honestly this is way too loud I need it quieter",
+        "honestly could you make things a bit quieter around here",
     )
     .await
     .unwrap()
@@ -486,7 +486,7 @@ async fn decision_two_is_asked_before_every_click_and_failures_never_weaken_revi
     let _ = run(
         runtime(Mode::Drive, false),
         "c9c",
-        "honestly this is way too loud I need it quieter",
+        "honestly could you make things a bit quieter around here",
     )
     .await;
     assert_eq!(lab.count("decision"), 0);

@@ -128,7 +128,7 @@ pub(super) struct CloseRequest {
 
 pub(super) fn close_request(goal: &str) -> Option<CloseRequest> {
     static EXPLICIT: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r"^close (?:all (?:of )?)?(?:the |those |these )?tabs (?:that )?(?:you|hover|it) (?:just |recently )?opened(?: (?:just now|earlier))?$").unwrap()
+        regex::Regex::new(r"^close (?:all (?:of )?)?(?:the |those |these )?tabs (?:that )?(?:you|hover|it) (?:just |recently )?opened(?: (?:just now|earlier))?(?: (?:for me|please|thanks))*$").unwrap()
     });
     static RECENT: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(concat!(
@@ -162,7 +162,20 @@ pub(super) fn close_request(goal: &str) -> Option<CloseRequest> {
         regex::Regex::new(r"^(?P<prefix>close (?:only )?(?:all (?:of )?)?(?:the )?)(?P<count>[0-9]+) (?:new )?tabs\b")
             .unwrap()
     });
-    let goal = navigation::without_prefix(crate::utterance::core(goal));
+    let full = navigation::without_prefix(crate::utterance::core(goal)).into_owned();
+    // "okay i'm done with those, you can close all the tabs you opened for me"
+    let lowered = full.to_ascii_lowercase();
+    let goal = match lowered.find("close ") {
+        Some(at)
+            if at > 0
+                && !["not", "never", "n't", "n’t"]
+                    .iter()
+                    .any(|neg| lowered[..at].contains(neg)) =>
+        {
+            &full[at..]
+        }
+        _ => full.as_str(),
+    };
     let words = goal.trim_end_matches(['.', '!', '?']).split_whitespace();
     let normalized = words.collect::<Vec<_>>().join(" ").to_ascii_lowercase();
     let (normalized, inline_count) = if let Some(matched) = INLINE_COUNT.captures(&normalized) {
@@ -245,9 +258,9 @@ pub(super) fn unresolved_tab_follow_up(goal: &str) -> bool {
 pub(super) fn requested(goal: &str) -> Option<Request> {
     static REQUEST: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(concat!(
-            r"(?i)^open(?:\s+up)?\s+(?:(?P<bulk>each|every|all(?:\s+of)?)\s+)?(?:(?:the|these|those)\s+)?",
-            r"(?:first\s+(?P<count>[0-9]{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)\s+)?",
-            r"(?:visible\s+)?(?P<unpinned>(?:non[\s-]+pinned|unpinned)\s+)?(?:(?P<site>skool|reddit|hacker\s+news|linkedin|substack|medium)\s+(?:community\s+)?)?(?P<scope>top\s+(?:headlines?|stories|results?|posts?|links?)|headlines?|posts?|articles?|stories|links?|results?|videos?|repos?|repositories|threads?|items?|products?|listings?|entries)\b(?P<tail>.*)$"
+            r"(?i)^open(?:\s+up)?\s+(?:(?P<bulk>each|every|all)(?:\s+of)?\s+)?(?:(?:the|these|those)\s+)?",
+            r"(?:(?:first|top)\s+(?P<count>[0-9]{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)\s+)?",
+            r"(?:visible\s+)?(?P<unpinned>(?:non[\s-]+pinned|unpinned)\s+)?(?:(?P<site>skool|reddit|hacker\s+news|linkedin|substack|medium)\s+(?:community\s+)?)?(?:(?:search|job|product|news|video|article|story|post|listing|thread|menu)\s+)?(?P<scope>top\s+(?:headlines?|stories|results?|posts?|links?)|headlines?|posts?|articles?|stories|links?|results?|videos?|recipes?|repos?|repositories|threads?|items?|products?|listings?|entries)\b(?P<tail>.*)$"
         ))
         .unwrap()
     });
@@ -278,7 +291,63 @@ pub(super) fn requested(goal: &str) -> Option<Request> {
     });
     let (words, display) = displays::extract_source(goal);
     let request = navigation::without_prefix(crate::utterance::core(words.trim()));
-    let matches = REQUEST.captures(request.trim_end_matches(['.', '!', '?']).trim_end())?;
+    // A casually worded batch: "there's a bunch of recipes on this page,
+    // pop them all open in new tabs". The items on the page are the links.
+    // Only reached when the strict grammar did not match.
+    static LOOSE: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"(?i)\b(?:pop|open|pull|put)\b.*\b(?:them|these|those|all)\b.*\b(?:in|into)\s+(?:new|separate|individual|a new|its own|their own)\s+(tabs?|windows?)\b").unwrap()
+    });
+    let trimmed = request.trim_end_matches(['.', '!', '?']).trim_end();
+    let matches = match REQUEST.captures(trimmed) {
+        Some(matches) => matches,
+        None => {
+            let lower = trimmed.to_ascii_lowercase();
+            let asked = request.trim_end().ends_with('?')
+                || [
+                    "how ", "why ", "what ", "can i", "could i", "should i", "is ", "are ",
+                ]
+                .iter()
+                .any(|start| lower.starts_with(start));
+            let refused = ["don't", "do not", "never", "not "]
+                .iter()
+                .any(|neg| lower.contains(neg));
+            let not_a_page = [
+                "email",
+                "document",
+                "doc",
+                "file",
+                "folder",
+                "spreadsheet",
+                "pdf",
+            ]
+            .iter()
+            .any(|word| lower.contains(word));
+            let loose = LOOSE.captures(trimmed).filter(|_| {
+                !asked
+                    && !refused
+                    && !not_a_page
+                    && [
+                        "link", "recipe", "result", "post", "article", "item", "product",
+                        "listing", "video", "story", "thread", "headline",
+                    ]
+                    .iter()
+                    .any(|noun| lower.contains(noun))
+            })?;
+            let window = loose[1].to_ascii_lowercase().starts_with("window");
+            return Some(Request {
+                scope: Scope::Links,
+                destination: if window {
+                    Destination::Window
+                } else {
+                    Destination::Tab
+                },
+                unpinned: false,
+                limit: None,
+                site: None,
+                display,
+            });
+        }
+    };
     let limit = match matches.name("count") {
         None => None,
         Some(count) => {

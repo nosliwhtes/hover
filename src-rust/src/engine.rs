@@ -70,7 +70,7 @@ pub(crate) fn stop_request(goal: &str) -> bool {
 pub(crate) fn memory_command(goal: &str) -> Option<(bool, &str)> {
     static RECALL: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(concat!(
-            r"(?i)^(?:recall|what did i (?:tell|say to) you about|what do you (?:remember|know) about|",
+            r"(?i)^(?:recall|what did i (?:tell|say to|ask) you(?: to remember)? about|what do you (?:remember|know) about|",
             r"do you remember(?: what i (?:said|told you) about)?|remind me (?:what i said )?about)\s+(?P<q>.+)$"
         ))
         .unwrap()
@@ -528,7 +528,7 @@ fn screen_question(goal: &str) -> bool {
     if displays::screen_question(goal) {
         return true;
     }
-    let q = goal.trim().to_lowercase();
+    let q = crate::utterance::lead(goal).to_lowercase();
     let asks = [
         "what ",
         "what’s ",
@@ -544,10 +544,20 @@ fn screen_question(goal: &str) -> bool {
         "can you see ",
         "can you read ",
         "can you summarize ",
+        "does ",
+        "do ",
+        "is ",
+        "are ",
     ]
     .iter()
     .any(|prefix| q.starts_with(prefix));
-    asks && [
+    static ON_THIS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"\b(?:on|in) this (?:page|tab|window|screen|document|doc|file|invoice|receipt|bill|statement|article|post|email|message|thread|form|slide|sheet|chart|table|photo|picture|image|video)\b").unwrap()
+    });
+    static OPEN_ONE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"\bthe (?:article|page|document|doc|email|message|thread|file|post|invoice|report|paper|slide|sheet)\b.*\b(?:open|on screen|in front|showing)\b").unwrap()
+    });
+    asks && ([
         "my screen",
         "the screen",
         "on screen",
@@ -563,6 +573,8 @@ fn screen_question(goal: &str) -> bool {
     ]
     .iter()
     .any(|word| q.contains(word))
+        || ON_THIS.is_match(&q)
+        || OPEN_ONE.is_match(&q))
         && ![
             " then ",
             " and click ",
@@ -617,6 +629,7 @@ fn small_talk(text: &str) -> bool {
             r"^(?:(?:hi|hey|hello|yo|howdy)(?: there| hover)?[,! ]*)?",
             r"(?:good (?:morning|afternoon|evening|night)|how are you(?: doing)?(?: today)?|",
             r"how(?:'s|’s| is) it going|what(?:'s|’s| is) up|thanks(?: a lot)?|",
+            r"how(?:'s|’s| is) your day(?: going)?|how was your day|",
             r"thank you(?: so much| very much)?)?(?: today| tonight| man| buddy| friend| there)?[.!? ]*$"
         ))
         .unwrap()
@@ -679,13 +692,14 @@ fn needs_initial_screen(goal: &str, planning: &PlanningContext) -> bool {
             | "hey, how are you"
             | "hello, how are you"
             | "tell me a joke"
-    ) || planning.prior_turns.last().is_some_and(|turn| {
-        turn["kind"] == "reply"
-            && matches!(
-                text.as_str(),
-                "why" | "tell me more" | "what do you mean" | "can you elaborate"
-            )
-    });
+    ) || text.starts_with("remember when ")
+        || planning.prior_turns.last().is_some_and(|turn| {
+            turn["kind"] == "reply"
+                && matches!(
+                    text.as_str(),
+                    "why" | "tell me more" | "what do you mean" | "can you elaborate"
+                )
+        });
     if chat
         || planning.conversation
         || small_talk(&text)
@@ -809,7 +823,17 @@ fn looks_like_image_request(goal: &str) -> bool {
         "design ",
     ]
     .iter()
-    .any(|v| q.starts_with(v));
+    .any(|v| q.starts_with(v))
+        || [
+            "i need ",
+            "i want ",
+            "i'd like ",
+            "i would like ",
+            "give me ",
+            "need ",
+        ]
+        .iter()
+        .any(|v| q.starts_with(v));
     let image_word = [
         "nano banana",
         "nanobanana",
@@ -953,6 +977,10 @@ pub(crate) fn keyword_route(goal: &str) -> (Lane, bool) {
         "hide ",
         "quit ",
         "save ",
+        "change ",
+        "edit ",
+        "update ",
+        "cancel ",
         "print ",
         "export ",
         "import ",

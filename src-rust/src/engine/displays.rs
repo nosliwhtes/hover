@@ -319,6 +319,13 @@ fn parse_window_procedure(input: &str) -> Option<WindowProcedure> {
     ) {
         return Some(WindowProcedure::Tile("maximize", None));
     }
+    // "Can you make this window as big as it goes, like fill the whole screen"
+    static MAXIMIZE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^(?:maximize(?: (?:this |the |my )?window)?|fill (?:the )?(?:whole |entire )?(?:screen|display)|expand(?: (?:this |the |my )?window)?|(?:make|get) (?:this |the |my )?(?:window|it) (?:as big as (?:it (?:goes|gets|can get)|possible)|bigger|full ?screen|fill (?:the )?(?:whole |entire )?(?:screen|display)|take (?:up|over) (?:the )?(?:whole |entire )?(?:screen|display))|full ?screen(?: (?:this |the )?window)?)(?:[, ]+(?:like|i mean|just)\b.*)?$").unwrap()
+    });
+    if MAXIMIZE.is_match(crate::utterance::tail(&q)) {
+        return Some(WindowProcedure::Tile("maximize", None));
+    }
     if matches!(
         q.as_str(),
         "center window" | "center this window" | "center the window"

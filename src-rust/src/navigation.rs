@@ -244,7 +244,7 @@ static DATA: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\b(?:firecrawl|scrape|csv|dataset|spreadsheet|research sources|collect (?:all|the)|export to)\b").unwrap()
 });
 static GOOGLE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^(?:(?:go (?:on|to) |open )?google (?:and )?(?:(?:search|look) (?:for |up )?)?|(?:go )?search (?:on )?google (?:for )?|(?:go )?(?:search (?:for )?|look up )(.+) on google$)(.*)$").unwrap()
+    Regex::new(r"(?i)^(?:(?:go (?:on|to) |open )?google (?:and )?(?:(?:search|look) (?:for |up )?)?|(?:go )?searching (?:on )?google (?:for )?|(?:go )?search (?:on )?google (?:for )?|(?:go )?(?:search (?:for )?|look up )(.+) on google$)(.*)$").unwrap()
 });
 
 pub(crate) fn without_prefix(input: &str) -> std::borrow::Cow<'_, str> {
@@ -429,6 +429,13 @@ pub fn parse(input: &str) -> Option<Navigation> {
     }
     if !q.contains("://") && q.ends_with('?') && trimmed.len() != q.len() {
         q.pop();
+    }
+    // Speech recognition writes an address as "nytimes dot com".
+    static SPOKEN_DOT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\s+dot\s+(com|org|net|io|co|gov|edu|us|uk|app|dev|ai)\b").unwrap()
+    });
+    if !q.contains("://") && SPOKEN_DOT.is_match(&q) {
+        q = SPOKEN_DOT.replace_all(&q, ".$1").into_owned();
     }
     let browser = requested_browser(&q);
     if browser.is_some() {

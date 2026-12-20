@@ -66,8 +66,8 @@ pub fn system_canonical(input: &str) -> Option<String> {
         vec![
             rule(r"^mute(?: (?:the |my )?(?:volume|sound|audio|mac|computer|speakers?))?$".into(), "mute"),
             rule(r"^unmute(?: (?:the |my )?(?:volume|sound|audio|mac|computer|speakers?))?$".into(), "unmute"),
-            rule(format!(r"^(?:(?:turn|crank|bring) {SOUND} up|(?:turn|crank) up {SOUND}|(?:raise|increase) {SOUND}|volume up|louder|make it louder){BIT}$"), "volume up"),
-            rule(format!(r"^(?:(?:turn|bring) {SOUND} down|turn down {SOUND}|(?:lower|decrease|reduce) {SOUND}|volume down|quieter|make it quieter){BIT}$"), "volume down"),
+            rule(format!(r"^(?:(?:turn|crank|bring|bump|push) {SOUND} up|(?:turn|crank|bump|push) up {SOUND}|(?:raise|increase) {SOUND}|volume up|louder|make it louder){BIT}$"), "volume up"),
+            rule(format!(r"^(?:(?:turn|bring|take) {SOUND} down|turn down {SOUND}|(?:lower|decrease|reduce) {SOUND}|volume down|quieter|make it quieter){BIT}$"), "volume down"),
             rule(r"^(?:dark mode(?: on)?|(?:enable|turn on|switch to|use|go to) (?:the )?dark mode)$".into(), "dark mode on"),
             rule(r"^(?:light mode(?: on)?|dark mode off|(?:disable|turn off) (?:the )?dark mode|(?:enable|turn on|switch to|use|go to) (?:the )?light mode)$".into(), "dark mode off"),
             rule(r"^toggle (?:the )?(?:dark mode|appearance)$".into(), "toggle dark mode"),
@@ -80,7 +80,90 @@ pub fn system_canonical(input: &str) -> Option<String> {
     if let Some(level) = LEVEL.captures(&text) {
         return Some(format!("volume {}", level[1].parse::<u32>().ok()?.min(100)));
     }
-    RULES
+    if let Some((_, name)) = RULES.iter().find(|(pattern, _)| pattern.is_match(&text)) {
+        return Some((*name).to_owned());
+    }
+    // A request is often a full sentence around a short control, such as
+    // "i can barely hear this, can you bump the sound up a little". Look for
+    // the control phrase anywhere, but never inside a question about how to
+    // do it ("how do I turn the volume up on my phone").
+    static HOW_TO: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(?:how|why|what|where|when|who|which|is |are |was |were |do |does |did |can i |could i |should i |will it )").unwrap()
+    });
+    if HOW_TO.is_match(&text) {
+        return None;
+    }
+    static NEGATED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(?:please\s+)?(?:don['’]?t\b|do not\b|never\b|no\b|not\b)").unwrap()
+    });
+    if NEGATED.is_match(&text) {
+        return None;
+    }
+    // "turn down the volume on just this YouTube video" is about the page,
+    // not the computer's sound output.
+    static MEDIA: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\b(?:video|youtube|you tube|song|music|track|movie|clip|podcast|slideshow)\b")
+            .unwrap()
+    });
+    if MEDIA.is_match(&text) {
+        return None;
+    }
+    static RELAXED: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
+        let rule = |pattern: &str, name: &'static str| (Regex::new(pattern).unwrap(), name);
+        vec![
+            rule(
+                r"\b(?:bump|turn|crank|push|bring)\s+(?:the\s+|my\s+)?(?:sound|volume|audio|it)\s+(?:back\s+)?up\b",
+                "volume up",
+            ),
+            rule(
+                r"\b(?:turn|crank|bump|push)\s+up\s+(?:the\s+|my\s+)?(?:sound|volume|audio)\b",
+                "volume up",
+            ),
+            rule(r"\b(?:way\s+)?too\s+(?:quiet|soft)\b", "volume up"),
+            rule(
+                r"\b(?:can['’]?t|cannot|can\s+barely|barely)\s+hear\b",
+                "volume up",
+            ),
+            rule(
+                r"\bmake\s+(?:it|the\s+(?:sound|volume))\s+louder\b",
+                "volume up",
+            ),
+            rule(
+                r"\b(?:bump|turn|bring|take|crank|push)\s+(?:the\s+|my\s+)?(?:sound|volume|audio|it)\s+(?:back\s+)?down\b",
+                "volume down",
+            ),
+            rule(
+                r"\b(?:turn|bring|take|crank|push)\s+down\s+(?:the\s+|my\s+)?(?:sound|volume|audio)\b",
+                "volume down",
+            ),
+            rule(r"\b(?:way\s+)?too\s+loud\b", "volume down"),
+            rule(
+                r"\bmake\s+(?:it|the\s+(?:sound|volume))\s+quieter\b",
+                "volume down",
+            ),
+            rule(
+                r"\b(?:turn|switch|put)\s+(?:the\s+|my\s+)?(?:sound|volume|audio)\s+(?:back\s+)?on\b",
+                "unmute",
+            ),
+            rule(
+                r"\b(?:unmute|stop\s+muting|no\s+longer\s+muted|don['’]?t\s+need\s+it\s+muted)\b",
+                "unmute",
+            ),
+            rule(
+                r"\b(?:turn|switch|put)\s+(?:the\s+|my\s+)?(?:sound|volume|audio)\s+off\b",
+                "mute",
+            ),
+            rule(
+                r"\b(?:switch(?:ing)?|go(?:ing)?|chang(?:e|ing)|turn(?:ing)?|set(?:ting)?|put(?:ting)?)\s+(?:back\s+)?(?:in)?to\s+(?:the\s+)?light\s+(?:mode|theme)\b",
+                "dark mode off",
+            ),
+            rule(
+                r"\b(?:switch(?:ing)?|go(?:ing)?|chang(?:e|ing)|turn(?:ing)?|set(?:ting)?|put(?:ting)?)\s+(?:back\s+)?(?:in)?to\s+(?:the\s+)?dark\s+(?:mode|theme)\b",
+                "dark mode on",
+            ),
+        ]
+    });
+    RELAXED
         .iter()
         .find(|(pattern, _)| pattern.is_match(&text))
         .map(|(_, name)| (*name).to_owned())
@@ -346,6 +429,35 @@ impl Control {
                 delta,
             });
         }
+        // A whole sentence about the picture, not a short command:
+        // "this picture's too dark, can you brighten it up a bit".
+        static SENTENCE_EDIT: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"(?i)\b(?P<verb>brighten|lighten|darken|dim)\b").unwrap());
+        if [
+            "image",
+            "picture",
+            "photo",
+            "shot",
+            "thumbnail",
+            "poster",
+            "colors",
+            "colours",
+        ]
+        .iter()
+        .any(|w| q.contains(w))
+        {
+            if let Some(m) = SENTENCE_EDIT.captures(q) {
+                let (field, delta) = match m["verb"].to_ascii_lowercase().as_str() {
+                    "brighten" | "lighten" => ("exposure", 14),
+                    "darken" | "dim" => ("exposure", -14),
+                    _ => ("exposure", 14),
+                };
+                return Some(Self::ColorGrade {
+                    field: field.into(),
+                    delta,
+                });
+            }
+        }
         static DRAW: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(r"^(draw|drop|place|add) (?:a )?(circle|pin)(?: (?:at|in|on) (?:the )?(center|middle|top left|top right|bottom left|bottom right|left|right|top|bottom))?$").unwrap()
         });
@@ -484,8 +596,22 @@ mod procedure_tests {
             "switch to dark mode",
             "turn off dark mode",
             "volume down",
+            // Full spoken sentences around the same controls.
+            "i can barely hear this can you bump the sound up a little",
+            "Way too loud, turn it down.",
+            "okay you can turn the sound back on now i don't need it muted anymore",
+            "would you mind switching back to light mode please it's too dark for me",
         ] {
             assert!(system_command(cmd), "expected system_command for {cmd}");
+        }
+        // A question about how to do it, a refusal and a page's own volume
+        // are not commands to the computer.
+        for cmd in [
+            "how do I turn the volume up on my phone",
+            "don't turn the volume down",
+            "can you turn down the volume on just this you tube video not the whole computer",
+        ] {
+            assert!(!system_command(cmd), "expected no system_command for {cmd}");
         }
         assert!(matches!(
             direct_shortcut("scroll down"),
